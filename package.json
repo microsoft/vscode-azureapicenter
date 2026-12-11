@@ -798,7 +798,7 @@
     "openapi-types": "^12.1.3",
     "semver": "^7.7.1",
     "swagger2openapi": "^7.0.8",
-    "unzipper": "^0.12.1",
+    "unzipper": "^0.12.4",
     "vscode-nls": "^5.2.0",
     "widdershins": "^4.0.1"
   },
