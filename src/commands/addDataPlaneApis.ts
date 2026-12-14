@@ -8,6 +8,7 @@ import { DataPlaneApiFromType, TelemetryEvent, TelemetryProperties } from "../co
 import { DataPlaneAccountsKey } from "../constants";
 import { ext } from "../extensionVariables";
 import { UiStrings } from "../uiStrings";
+import { DataPlaneHostUtils } from "../utils/dataPlaneHostUtils";
 export namespace ConnectDataPlaneApi {
     export async function addDataPlaneApis(context: IActionContext): Promise<any | void> {
         const endpointUrl = await vscode.window.showInputBox({ title: UiStrings.AddDataPlaneRuntimeUrl, ignoreFocusOut: true });
@@ -36,7 +37,12 @@ export namespace ConnectDataPlaneApi {
         properties[TelemetryProperties.dataPlaneAddApiSource] = fromType;
         TelemetryClient.sendEvent(TelemetryEvent.addDataPlaneInstance, properties);
     }
-    export function setAccountToExt(domain: string, clientId: string, tenantId: string): boolean {
+    export function setAccountToExt(runtimeUrl: string, clientId: string, tenantId: string): boolean {
+        const domain = DataPlaneHostUtils.normalizeDataPlaneHost(runtimeUrl);
+        if (!domain) {
+            vscode.window.showErrorMessage(vscode.l10n.t(UiStrings.InvalidDataPlaneRuntimeUrl, runtimeUrl ?? ""));
+            return false;
+        }
         function updateAccountsIfNotExist(element: DataPlaneAccount): boolean {
             let array: DataPlaneAccount[] = ext.context.globalState.get(DataPlaneAccountsKey) || [];
             if (!array.some(item => item.domain === element.domain)) {
