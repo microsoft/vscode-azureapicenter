@@ -5,9 +5,8 @@ import * as unzipper from 'unzipper';
 import * as vscode from 'vscode';
 import { generateScopes } from '../azure/azureLogin/dataSessionProvider';
 import { UiStrings } from '../uiStrings';
+import { getGitHubAccessToken, GitHubApiError, GitHubContentEntry, GitHubContentsClient, GitHubSkillLocation, parseGitHubSkillUrl } from './gitHubSkillSource';
 
-// Matches: https://github.com/{owner}/{repo}/tree/{branch}/{folderPath}
-const GITHUB_TREE_PATTERN = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/tree\/([^/]+)\/(.+)$/;
 // Only API Center data plane endpoints may receive an API Center access token, e.g. contoso.data.eastus.azure-apicenter.ms
 const API_CENTER_DATA_HOST_PATTERN = /^[a-z0-9-]+\.data\.[a-z0-9-]+\.azure-apicenter\.ms$/i;
 const RESOURCE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
@@ -30,18 +29,10 @@ export interface SkillInstallRequest {
     apiCenter?: ApiCenterSkillSource;
 }
 
-interface GitHubFolderInfo {
-    owner: string;
-    repo: string;
+interface GitHubSkillFolder {
     ref: string;
     folderPath: string;
-}
-
-interface GitHubContentEntry {
-    name: string;
-    path: string;
-    type: 'file' | 'dir';
-    download_url: string;
+    entries: unknown;
 }
 
 interface SkillFile {
@@ -206,25 +197,104 @@ async function extractSkillPackage(archive: Buffer): Promise<SkillFile[]> {
 }
 
 async function downloadFromGitHub(sourceUrl: string, progress: vscode.Progress<{ message?: string }>): Promise<SkillFile[]> {
-    let folderInfo: GitHubFolderInfo;
-    try {
-        folderInfo = parseGitHubFolderUrl(sourceUrl);
-    } catch {
+    const location = parseGitHubSkillUrl(sourceUrl);
+    if (!location) {
         throw new Error(UiStrings.SkillInstallInvalidUrl);
     }
 
     progress.report({ message: vscode.l10n.t('Fetching file list from GitHub...') });
-    const entries = await listFilesRecursive(folderInfo.owner, folderInfo.repo, folderInfo.ref, folderInfo.folderPath, true);
+    let client = new GitHubContentsClient(location);
+    let folder: GitHubSkillFolder;
+    try {
+        folder = await findSkillFolder(client, location);
+    } catch (err: unknown) {
+        if (!requiresSignIn(err)) {
+            throw err;
+        }
+
+        // GitHub Enterprise and private repositories require signing in; GitHub reports inaccessible repositories as not found.
+        client = new GitHubContentsClient(location, await getGitHubAccessToken(location.host));
+        try {
+            folder = await findSkillFolder(client, location);
+        } catch (retryErr: unknown) {
+            if (requiresSignIn(retryErr)) {
+                const repository = `${location.host.name}/${location.owner}/${location.repo}`;
+                throw new Error(vscode.l10n.t(UiStrings.SkillInstallGitHubAccessDenied, repository, (retryErr as Error).message));
+            }
+            throw retryErr;
+        }
+    }
+
+    const prefix = folder.folderPath ? `${folder.folderPath}/` : '';
+    const entries = (await listSkillFiles(client, folder)).map((entry) => ({
+        entry,
+        relativePath: toSafeRelativePath(entry.path.startsWith(prefix) ? entry.path.slice(prefix.length) : entry.path),
+    }));
 
     progress.report({ message: vscode.l10n.t('Downloading {0} file(s)...', entries.length) });
     const files: SkillFile[] = [];
-    for (const entry of entries) {
-        const relativePath = entry.path.startsWith(folderInfo.folderPath + '/')
-            ? entry.path.slice(folderInfo.folderPath.length + 1)
-            : entry.path;
-        files.push({ relativePath: toSafeRelativePath(relativePath), content: await downloadFile(entry.download_url) });
+    let totalBytes = 0;
+    for (const { entry, relativePath } of entries) {
+        const content = await client.downloadFile(folder.ref, entry);
+        totalBytes += content.byteLength;
+        if (totalBytes > MAX_PACKAGE_BYTES) {
+            throw new Error(UiStrings.SkillInstallPackageTooLarge);
+        }
+        files.push({ relativePath, content });
     }
 
+    return files;
+}
+
+function requiresSignIn(err: unknown): boolean {
+    return err instanceof GitHubApiError && (err.status === 401 || err.status === 403 || err.status === 404);
+}
+
+/** Lists the skill folder. Branch names may contain '/', so longer refs are tried while the shorter ones are not found. */
+async function findSkillFolder(client: GitHubContentsClient, location: GitHubSkillLocation): Promise<GitHubSkillFolder> {
+    let notFound: unknown;
+    for (const candidate of location.candidates) {
+        try {
+            return { ...candidate, entries: await client.listDirectory(candidate.ref, candidate.folderPath) };
+        } catch (err: unknown) {
+            if (!(err instanceof GitHubApiError) || err.status !== 404) {
+                throw err;
+            }
+            notFound = err;
+        }
+    }
+    throw notFound;
+}
+
+async function listSkillFiles(client: GitHubContentsClient, folder: GitHubSkillFolder): Promise<GitHubContentEntry[]> {
+    if (!Array.isArray(folder.entries) || !hasRootSkillDefinition(folder.entries)) {
+        throw new Error(UiStrings.SkillInstallMissingSkillDefinition);
+    }
+
+    const files: GitHubContentEntry[] = [];
+    let entryCount = 0;
+    let totalSize = 0;
+    const visit = async (entries: GitHubContentEntry[]): Promise<void> => {
+        for (const entry of entries) {
+            entryCount++;
+            if (entry.type === 'file') {
+                files.push(entry);
+                totalSize += typeof entry.size === 'number' ? entry.size : 0;
+            }
+            if (entryCount > MAX_PACKAGE_FILES || totalSize > MAX_PACKAGE_BYTES) {
+                throw new Error(UiStrings.SkillInstallPackageTooLarge);
+            }
+            if (entry.type === 'dir') {
+                const nested = await client.listDirectory(folder.ref, entry.path);
+                if (!Array.isArray(nested)) {
+                    throw new Error(UiStrings.SkillInstallMissingSkillDefinition);
+                }
+                await visit(nested);
+            }
+        }
+    };
+
+    await visit(folder.entries);
     return files;
 }
 
@@ -249,67 +319,8 @@ function toSafeRelativePath(entryPath: string): string {
     return normalized;
 }
 
-function parseGitHubFolderUrl(url: string): GitHubFolderInfo {
-    const match = GITHUB_TREE_PATTERN.exec(url);
-    if (!match) {
-        throw new Error(UiStrings.SkillInstallInvalidUrl);
-    }
-    const [, owner, repo, ref, folderPath] = match;
-    return { owner, repo, ref, folderPath };
-}
-
 function hasRootSkillDefinition(entries: GitHubContentEntry[]): boolean {
     return entries.some(
         (entry) => entry.type === 'file' && SKILL_DEFINITION_FILES.has(entry.name.toLowerCase())
     );
-}
-
-async function listFilesRecursive(
-    owner: string,
-    repo: string,
-    ref: string,
-    folderPath: string,
-    requireSkillRoot = false
-): Promise<GitHubContentEntry[]> {
-    const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${folderPath}?ref=${ref}`;
-    const response = await fetch(apiUrl, {
-        headers: {
-            'Accept': 'application/vnd.github.v3+json',
-            'User-Agent': 'vscode-azureapicenter',
-        },
-    });
-
-    if (!response.ok) {
-        throw new Error(`GitHub API error: ${response.status} ${response.statusText} for ${apiUrl}`);
-    }
-
-    const entries = await response.json() as GitHubContentEntry[];
-    if (!Array.isArray(entries) || (requireSkillRoot && !hasRootSkillDefinition(entries))) {
-        throw new Error(UiStrings.SkillInstallMissingSkillDefinition);
-    }
-
-    const results: GitHubContentEntry[] = [];
-
-    for (const entry of entries) {
-        if (entry.type === 'file') {
-            results.push(entry);
-        } else if (entry.type === 'dir') {
-            const nested = await listFilesRecursive(owner, repo, ref, entry.path, false);
-            results.push(...nested);
-        }
-    }
-
-    return results;
-}
-
-async function downloadFile(downloadUrl: string): Promise<Uint8Array> {
-    const response = await fetch(downloadUrl, {
-        headers: { 'User-Agent': 'vscode-azureapicenter' },
-    });
-
-    if (!response.ok) {
-        throw new Error(`Failed to download file: ${response.status} ${response.statusText}`);
-    }
-
-    return new Uint8Array(await response.arrayBuffer());
 }

@@ -209,7 +209,7 @@ export class UiStrings {
     static readonly SelectAPIManagementService = vscode.l10n.t("Select an API Management service");
     static readonly FailedToAssignManagedIdentityReaderRole = vscode.l10n.t("Failed to assign Managed Identity 'API Management Service Reader' Role: {0}");
     static readonly SkillInstallMissingParams = vscode.l10n.t("Skill installation failed: the 'name' parameter and a skill source ('sourceUrl' or API Center 'dataApiHost', 'clientId' and 'tenantId') are required.");
-    static readonly SkillInstallInvalidUrl = vscode.l10n.t("Skill installation failed: the source URL must be a GitHub folder URL (https://github.com/{owner}/{repo}/tree/{branch}/{path}).");
+    static readonly SkillInstallInvalidUrl = vscode.l10n.t("The source URL must be a GitHub or GitHub Enterprise folder URL (https://{host}/{owner}/{repo}/tree/{branch}/{path}) or the URL of the SKILL.md file in that folder.");
     static readonly SkillInstallMissingSkillDefinition = vscode.l10n.t("The skill source does not contain a skill definition (SKILL.md or skill.json) at its root.");
     static readonly SkillInstallInvalidName = vscode.l10n.t("Skill installation failed: '{0}' is not a valid skill name.");
     static readonly SkillInstallUntrustedHost = vscode.l10n.t("Skill installation failed: '{0}' is not an Azure API Center data endpoint.");
@@ -221,4 +221,13 @@ export class UiStrings {
     static readonly SkillInstallProgressTitle = vscode.l10n.t("Installing skill '{0}'...");
     static readonly SkillInstallSuccess = vscode.l10n.t("Skill '{0}' installed successfully.");
     static readonly SkillInstallFailed = vscode.l10n.t("Failed to install skill '{0}': {1}");
+    static readonly SkillInstallGitHubAccessDenied = vscode.l10n.t("Could not read the skill from '{0}'. Make sure the signed-in account can access the repository and that your organization allows access from VS Code. {1}");
+    static readonly SkillInstallGitHubEnterpriseConfigure = vscode.l10n.t("Sign in to the GitHub Enterprise instance '{0}' to install this skill?");
+    static readonly SkillInstallGitHubEnterpriseConfigureDetail = vscode.l10n.t("The skill is hosted on '{0}'. '{0}' will be added to your GitHub Enterprise sign-in settings, and you will be asked to sign in to it.");
+    static readonly SkillInstallGitHubEnterpriseConfigureButton = vscode.l10n.t("Add and Sign In");
+    static readonly SkillInstallGitHubEnterpriseSignInCancelled = vscode.l10n.t("Signing in to the GitHub Enterprise instance was cancelled.");
+    static readonly SkillInstallGitHubEnterpriseSignInDetail = vscode.l10n.t("Sign in to '{0}' to download the skill.");
+    static readonly SkillInstallGitHubEnterpriseNotConfigured = vscode.l10n.t("'{0}' could not be added to the '{1}' setting. Check whether a workspace setting overrides it, then try again.");
+    static readonly SkillInstallGitHubEnterpriseHostMismatch = vscode.l10n.t("This version of VS Code can sign in to only one GitHub Enterprise instance, and it is set to '{1}'. To install skills from '{0}', update VS Code or change the 'github-enterprise.uri' setting.");
+    static readonly SkillInstallGitHubEnterpriseWrongAccount = vscode.l10n.t("The account '{0}' does not belong to '{1}'. Sign in with an account on '{1}' and try again.");
 }
