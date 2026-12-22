@@ -13,6 +13,7 @@ import { TelemetryEvent } from "../common/telemetryEvent";
 import { DataPlaneAccountsKey } from "../constants";
 import { ext } from "../extensionVariables";
 import { UiStrings } from "../uiStrings";
+import { DataPlaneHostUtils } from "../utils/dataPlaneHostUtils";
 import { GeneralUtils } from "../utils/generalUtils";
 import { TelemetryUtils } from "../utils/telemetryUtils";
 import { treeUtils } from "../utils/treeUtils";
@@ -118,6 +119,9 @@ export class ApiServerItem extends GenericParentTreeItem {
 export function getSubscriptionContext(
     account: DataPlaneAccount
 ): ISubscriptionContext {
+    if (!DataPlaneHostUtils.isValidDataPlaneHost(account.domain)) {
+        throw new Error(vscode.l10n.t(UiStrings.InvalidDataPlaneRuntimeUrl, account.domain));
+    }
     const credentials = AzureAuth.getDataPlaneCredential(account.clientId, account.tenantId);
     const environment = AzureAuth.getEnvironment();
 
